@@ -2,7 +2,6 @@ import argparse
 import json
 import logging
 import sqlite3
-from dataclasses import asdict
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +11,7 @@ from threading import Thread
 from audition.preview import preview
 from editorial.decisions import withdraw
 from editorial.ledger import WithdrawalLedger
+from editorial.recall import RecallLedger, recall_range, recall_status
 from editorial.receipts import query
 from handover.issue import issue
 from handover.read import read
@@ -22,8 +22,9 @@ from output.playback import advance
 from output.store import PlaybackStore
 from program.catalog import ProgramCatalog
 from program.release import release
-from radio_contract import RadioError, require_fields, require_int, require_output
+from radio_contract import Reply, RadioError, require_fields, require_int, require_output
 from radio_db import Database, transaction
+from radio_wire import wire
 
 
 class DropReply(Exception):
@@ -42,13 +43,13 @@ def playback_snapshot(connection, *, output, program_id, beat=None):
             'program_id': program_id,
             'next_beat': position.next_beat if position else None,
             'loaded': position is not None,
-            'entries': [asdict(entry) for entry in journal.read_prefix(output, program_id)],
+            'entries': [wire(entry) for entry in journal.read_prefix(output, program_id)],
         }
     require_int(beat, 'beat')
     entry = journal.get_beat(output, program_id, beat)
     if entry is None:
         raise RadioError(404, 'beat_not_played')
-    return asdict(entry)
+    return wire(entry)
 
 
 # Each route declares its wire fields independently of the Python handler signature.
@@ -62,6 +63,8 @@ ROUTES = {
     'issue': (issue, ('program_id', 'request_id'), (), True),
     'read': (read, ('handover_id',), (), False),
     'playback': (playback_snapshot, ('output', 'program_id'), ('beat',), False),
+    'recall-range': (recall_range, ('request_id', 'master_id', 'start', 'end', 'action'), (), True),
+    'recall-status': (recall_status, ('request_id',), (), False),
 }
 
 
@@ -77,6 +80,7 @@ class RadioService:
             PlaybackJournal(connection).initialize()
             WithdrawalLedger(connection).initialize()
             HandoverStore(connection).initialize()
+            RecallLedger(connection).initialize()
 
     def dispatch(self, operation, payload):
         route = ROUTES.get(operation)
@@ -92,7 +96,8 @@ class RadioService:
             with transaction(connection, write=write):
                 if operation == 'issue':
                     return handler(connection, **payload, checkpoint=self.checkpoint)
-                return handler(connection, **payload)
+                result = handler(connection, **payload)
+                return wire(result)
 
     def _advance(self, connection, payload):
         if self.checkpoint is not None:
@@ -103,7 +108,7 @@ class RadioService:
                 self.checkpoint('advance_staged', dict(payload))
         if self.checkpoint is not None and result.status == 'played':
             self.checkpoint('advance_committed', dict(payload))
-        return asdict(result)
+        return wire(result)
 
 
 def _invalid_json_constant(value):
@@ -125,7 +130,10 @@ def serve(service, port=0):
             try:
                 payload = self._body()
                 result = service.dispatch(self.path.removeprefix('/'), payload)
-                self._send(200, result)
+                if isinstance(result, Reply):
+                    self._send(result.status, result.body)
+                else:
+                    self._send(200, result)
             except DropReply:
                 self.close_connection = True
             except RadioError as exc:

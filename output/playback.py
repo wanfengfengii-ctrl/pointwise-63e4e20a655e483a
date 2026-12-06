@@ -2,8 +2,7 @@ from dataclasses import dataclass
 
 from audition.contributions import Contribution, collect_contributions
 from audition.mix import mix_contributions
-from editorial.ledger import WithdrawalLedger
-from editorial.requests import WithdrawalStatus
+from editorial.airing import drop_recalled, pending_recall_hit, pending_withdrawal, withdrawn_sources
 from output.journal import PlaybackEntry, PlaybackJournal
 from output.progress import advance_position, require_next_beat
 from output.store import PlaybackStore
@@ -30,20 +29,22 @@ def advance(connection, *, output, program_id, beat):
     position = require_next_beat(store.get_active(output), program_id, beat)
     program = ProgramCatalog(connection).get_frozen(program_id)
     contributions = collect_contributions(program.timeline, beat)
-    audible = {part.source_id for part in contributions}
-    excluded = set()
 
     # The caller holds the write transaction from this read through append.
-    for record in WithdrawalLedger(connection).list_for_program(program_id):
-        request = record.request
-        if request.target not in audible:
-            continue
-        if record.status == WithdrawalStatus.PENDING:
-            return AdvanceResult('pending', output, program_id, beat, beat, request_id=request.request_id)
-        if record.status == WithdrawalStatus.SUCCESS:
-            excluded.add(request.target)
+    pending = pending_withdrawal(connection, program_id, contributions)
+    if pending is not None:
+        return AdvanceResult('pending', output, program_id, beat, beat, request_id=pending.request.request_id)
 
-    result = mix_contributions(part for part in contributions if part.source_id not in excluded)
+    excluded = withdrawn_sources(connection, program_id)
+    audible = tuple(part for part in contributions if part.source_id not in excluded)
+
+    held = pending_recall_hit(connection, audible)
+    if held is not None:
+        return AdvanceResult('pending', output, program_id, beat, beat,
+                             request_id=held.range.request_id)
+
+    remaining = drop_recalled(connection, audible)
+    result = mix_contributions(remaining)
     updated = advance_position(position, program.timeline)
     PlaybackJournal(connection).append(PlaybackEntry(output, program_id, beat, result.mix, result.contributions))
     store.save_progress(updated)

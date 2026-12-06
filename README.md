@@ -20,7 +20,7 @@ python3 -B -m output.service serve --db radio.sqlite3 --port 8765
 
 | 操作 | JSON 字段 | 返回或影响 |
 | --- | --- | --- |
-| `release` | `program_id`, `sources` | 定稿并返回 `frozen`。同号同内容复用，同号改稿返回 `program_conflict`。 |
+| `release` | `program_id`, `sources` | 定稿并返回 `frozen`。同号同内容复用，同号改稿返回 `program_conflict`。待核期间声明相交母带范围的新稿可返回 202 与 `pending`（见 `RECALL_RANGE.md`）。 |
 | `preview` | `program_id`, `beat`, 可选 `exclude` | 本拍 `mix` 与按申报顺序排列的 `contributions`。`exclude` 指定一个口播，也可省略或设为 `null`。 |
 | `load` | `output`, `program_id` | 出口为 `main` 或 `hall`。装载空闲出口并返回 `next_beat`。已完成的同节目历史保留。 |
 | `advance` | `output`, `program_id`, `beat` | 按预期下一拍提交 `played`，返回实际声部、混音与新游标。受办理中撤声影响时返回 `pending` 与原游标。 |
@@ -29,8 +29,10 @@ python3 -B -m output.service serve --db radio.sqlite3 --port 8765
 | `query` | `program_id`, `request_id` | 只读撤声单及原回执。待查时 `receipt` 为 `null`。 |
 | `issue` | `program_id`, `request_id` | 原子签存该节目的两路核播记录，返回固定单据及 `handover_id`。同节目同请求号复领。 |
 | `read` | `handover_id` | 返回原交班单。 |
+| `recall-range` | `request_id`, `master_id`, `start`, `end`, `action` | 按母带半开区间登记或核定撤播单，见 `RECALL_RANGE.md`。 |
+| `recall-status` | `request_id` | 只读区间撤播单及原据。 |
 
-每个声部包含 `source_id`、`kind`、`start`、`end`、`samples`。`kind` 可取 `bed` 或 `spoken`。区间是左闭右开的整数拍区间，样值数必须等于区间长度，布尔值和小数不计作整数。一个节目内身份唯一，拍域从所有声部的最早起点到最晚终点。每个贡献包含 `source_id`、`kind` 与该拍的 `sample`。有效零值仍有出处，内部空拍的 `mix` 为 0 且出处为空。混音为实际参与贡献的精确整数和。
+每个声部包含 `source_id`、`kind`、`start`、`end`、`samples`；口播声部可成对声明 `master_id`、`master_start`（见 `RECALL_RANGE.md`）。`kind` 可取 `bed` 或 `spoken`。区间是左闭右开的整数拍区间，样值数必须等于区间长度，布尔值和小数不计作整数。一个节目内身份唯一，拍域从所有声部的最早起点到最晚终点。每个贡献包含 `source_id`、`kind` 与该拍的 `sample`；声明了母带来源的贡献另带 `master_id` 与 `master_beat`。有效零值仍有出处，内部空拍的 `mix` 为 0 且出处为空。混音为实际参与贡献的精确整数和。
 
 ## 值班样例
 

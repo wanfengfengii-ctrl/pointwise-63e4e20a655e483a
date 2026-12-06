@@ -1,8 +1,8 @@
 import hashlib
 import json
-from dataclasses import asdict
 
 from handover.reconcile import HandoverReport
+from radio_wire import wire
 
 
 class HandoverStore:
@@ -29,7 +29,7 @@ class HandoverStore:
     def save_issued(self, report: HandoverReport, request_id):
         key = json.dumps([report.program_id, request_id], ensure_ascii=True, separators=(',', ':'))
         handover_id = 'h-' + hashlib.sha256(key.encode('ascii')).hexdigest()
-        issued = {'handover_id': handover_id, 'request_id': request_id, **asdict(report)}
+        issued = {'handover_id': handover_id, 'request_id': request_id, **wire(report)}
         encoded = json.dumps(issued, separators=(',', ':'))
         self.connection.execute('''
             INSERT INTO handovers (handover_id, program_id, request_id, report) VALUES (?, ?, ?, ?)

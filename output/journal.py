@@ -1,5 +1,5 @@
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from audition.contributions import Contribution
 from program.sources import SourceKind
@@ -32,17 +32,22 @@ class PlaybackJournal:
         ''')
 
     def append(self, entry):
-        contributions = [asdict(item) for item in entry.contributions]
+        contributions = [item.to_wire() for item in entry.contributions]
         self.connection.execute('''
             INSERT INTO playback_journal (output, program_id, beat, mix, contributions)
             VALUES (?, ?, ?, ?, ?)
         ''', (entry.output, entry.program_id, str(entry.beat), str(entry.mix),
               json.dumps(contributions, separators=(',', ':'))))
 
+    def read_everything(self):
+        rows = self.connection.execute('SELECT * FROM playback_journal')
+        return tuple(self._decode(row) for row in rows)
+
     @staticmethod
     def _decode(row):
         contributions = tuple(
-            Contribution(item['source_id'], SourceKind(item['kind']), item['sample'])
+            Contribution(item['source_id'], SourceKind(item['kind']), item['sample'],
+                         item.get('master_id'), item.get('master_beat'))
             for item in json.loads(row['contributions'])
         )
         return PlaybackEntry(row['output'], row['program_id'], int(row['beat']), int(row['mix']), contributions)

@@ -1,6 +1,14 @@
 OUTPUTS = ('main', 'hall')
 
 
+class Reply:
+    """An explicit HTTP status with a business body for non-default replies."""
+
+    def __init__(self, status, body):
+        self.status = status
+        self.body = body
+
+
 class RadioError(Exception):
     def __init__(self, status, code, message=None):
         super().__init__(message or code)
